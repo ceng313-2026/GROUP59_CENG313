@@ -2,7 +2,10 @@
 
 Course project for **CENG313 – Introduction to Data Science**.
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ceng313-2026/GROUP59_CENG313/blob/main/assignment1_eda_baseline.ipynb)
+| Notebook | Open |
+|----------|------|
+| Assignment 1 – EDA & baselines | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ceng313-2026/GROUP59_CENG313/blob/main/assignment1_eda_baseline.ipynb) |
+| Assignment 2 – Proposed solution | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ceng313-2026/GROUP59_CENG313/blob/main/assignment2_solution.ipynb) |
 
 ## Team
 
@@ -60,11 +63,12 @@ GROUP59_CENG313/
 ├── README.md
 ├── requirements.txt
 ├── assignment1_eda_baseline.ipynb   # Assignment 1: EDA + baseline models
-├── assignment2_solution.ipynb       # Assignment 2: proposed solution (to be added)
+├── assignment2_solution.ipynb       # Assignment 2: proposed solution
 ├── src/
 │   ├── __init__.py
 │   ├── data.py      # loading, feature groups, duplicates/missing summaries, preprocessing, splits
-│   ├── models.py    # model interface, constant / Ridge / LightGBM baselines, walk-forward evaluation
+│   ├── features.py  # lagged momentum and volatility features, realised volatility
+│   ├── models.py    # baselines, volatility-scaled model, walk-forward / grid search / held-out evaluation
 │   ├── plots.py     # plotting helpers used in the notebooks (EDA, folds, model results)
 │   └── utils.py     # competition metric and evaluation helpers
 ├── data/                            # NOT committed (Kaggle rules + file size)
@@ -100,11 +104,23 @@ The notebook `assignment1_eda_baseline.ipynb` follows the required structure: 1 
 Ridge and LightGBM predict `market_forward_excess_returns`; the prediction is mapped to an allocation with
 `clip(1 + 0.5 · prediction / std_train, 0, 2)`.
 
-### Assignment 2 – Proposed solution *(planned)*
+### Assignment 2 – Proposed solution ✅
 
-Based on the EDA: volatility-aware position sizing, a tuned prediction-to-allocation mapping, feature selection and engineering, handling non-stationarity (rolling vs. expanding windows) and ensembling. Compared against the Assignment 1 baselines on the same folds.
+Notebook: `assignment2_solution.ipynb`. Same held-out test set as in Assignment 1 (last 20%, `date_id` 7238–9047), used **once** at the end; all choices are made with 6-fold walk-forward validation on the first 80% (*development set*, `date_id` 1006–7237).
+
+**Idea.** Assignment 1 showed that returns are almost unpredictable but **volatility is predictable**, and that LightGBM had a higher raw Sharpe ratio than buy-and-hold but took too much risk. The proposed solution therefore (1) sizes positions with a **volatility forecast** (*volatility targeting*, idea from Moreira & Muir, 2017, *Volatility-Managed Portfolios*) and (2) makes the **LightGBM bets smaller**.
+
+**Steps.**
+1. **Lagged features** (`src/features.py`): momentum and volatility of past returns over 5/21/63 days and an exponentially weighted volatility, all computed with a one-day shift (no look-ahead). The duplicate column `D2` is dropped.
+2. **Volatility forecasting**: the volatility features correlate 0.65–0.73 with the realised volatility of the next 21 days (vs. ≤ 0.054 for the best return feature).
+3. **Partial volatility scaling** (`VolatilityScaledModel`): `allocation = m · (σ̄ / σ̂)^β`. Full scaling (β = 1) is worse than buy-and-hold, because the most volatile periods also contain the strongest rebounds; a soft scaling (β = 0.25) is chosen.
+4. **LightGBM**: smaller bets (strength 0.25 instead of 0.5) work best; the lagged features make LightGBM worse, so it keeps the original features.
+5. **Final model**: LightGBM (original features, strength 0.25) × partial volatility scaling (`LAG_vol_ewma`, β = 0.25, m = 1).
+6. **Ablation and robustness**: each component is added one at a time and the models are re-run with 5 random seeds.
 
 ## Results
+
+### Assignment 1 – Baselines
 
 Walk-forward validation, 8 folds × 504 days (`date_id` 5016–9047):
 
@@ -130,6 +146,22 @@ Buy-and-hold is not beaten overall. LightGBM is the strongest and most stable mo
 
 LightGBM has a higher raw Sharpe ratio than buy-and-hold, but takes more risk than the 1.2× limit allows and falls just below the market after the volatility penalty.
 
+### Assignment 2 – Proposed solution
+
+Development set (6 walk-forward folds) and held-out test set (trained once on the development set):
+
+| Model | Dev. mean fold score | Dev. mean over 5 seeds | Held-out score | Held-out volatility | Volatility penalty |
+|-------|---------------------:|-----------------------:|---------------:|--------------------:|-------------------:|
+| Constant 1 (buy-and-hold) | 0.716 | – | **0.624** | 17.7% | 1.000 |
+| LightGBM (Assignment 1) | 0.746 | – | 0.599 | 24.0% | 1.158 |
+| + smaller bets (strength 0.25) | 0.767 | 0.741 ± 0.022 | 0.559 | 21.7% | 1.032 |
+| Volatility scaling only (β = 0.25) | 0.722 | – | 0.613 | 16.3% | 1.000 |
+| **Final model** | **0.774** | **0.743 ± 0.021** | 0.598 (5 seeds: **0.629 ± 0.024**) | 19.6% | 1.000 |
+
+- On the development set every LightGBM variant beats buy-and-hold on average, but only in 3 of 6 folds, and part of the margin of the selected configuration came from a favourable random seed.
+- **On the held-out test set no model clearly beats buy-and-hold.** The final model scores 0.598 with the default seed and 0.629 ± 0.024 over 5 seeds, i.e. **on par with buy-and-hold (0.624)**. Its main improvement over the Assignment 1 LightGBM is risk: the same or better score with 19.6% instead of 24.0% volatility and **no volatility penalty**.
+- The gains on the development set did not carry over because the feature–target relationships nearly vanish in the most recent period (Assignment 1, Section 3.4), which is the test period.
+
 ## How to run
 
 The notebooks are designed for **Google Colab**.
@@ -147,7 +179,7 @@ git clone https://github.com/ceng313-2026/GROUP59_CENG313.git
 cd GROUP59_CENG313
 pip install -r requirements.txt kagglehub
 export KAGGLE_API_TOKEN=<your token>
-jupyter notebook assignment1_eda_baseline.ipynb
+jupyter notebook assignment1_eda_baseline.ipynb   # or assignment2_solution.ipynb
 ```
 
 ## Progress log
@@ -159,6 +191,7 @@ jupyter notebook assignment1_eda_baseline.ipynb
 | 2026-11-07 | Competition metric verified against the official Kaggle scoring code (identical scores on 1,000 random cases) and zero-volatility handling aligned with it; plotting code moved from the notebook into reusable functions in `src/plots.py` and the notebook updated to use them. |
 | 2026-11-11 | Repository renamed to `GROUP59_CENG313`; preprocessing, duplicate check and hold-out split helpers added to `src/data.py`; notebook restructured into the required sections (problem definition, data overview with dtypes and duplicates, preprocessing, held-out evaluation, conclusion) and re-run from scratch; held-out evaluation on the last 20% of the data added, with a score screenshot in `submissions/`; README updated. |
 | 2026-11-12 | Repository transferred to the course organization (`ceng313-2026/GROUP59_CENG313`); repository links in the notebook and README updated; Assignment 1 tagged as `assignment1`. |
+| 2026-12-02 | Assignment 2: lagged momentum/volatility features (`src/features.py`), volatility-scaled model with partial scaling, feature-subset wrapper, grid search and held-out evaluation helpers (`src/models.py`), volatility plot (`src/plots.py`); `assignment2_solution.ipynb` with volatility analysis, tuning on the development set, ablation, seed robustness and the final held-out evaluation; README updated; tagged as `assignment2`. |
 
 ## Kaggle score
 
@@ -170,7 +203,15 @@ The competition no longer accepts late submissions (the *Late Submission* button
 |------|-------|---------------:|-------|
 | 2026-11-11 | Constant 1 (buy-and-hold) | 0.624 | [`submissions/assignment1_holdout_score.png`](submissions/assignment1_holdout_score.png) |
 | 2026-11-11 | LightGBM (best model) | 0.599 | [`submissions/assignment1_holdout_score.png`](submissions/assignment1_holdout_score.png) |
+| 2026-12-02 | Assignment 2 final model (default seed) | 0.598 | [`submissions/assignment2_holdout_score.png`](submissions/assignment2_holdout_score.png) |
+| 2026-12-02 | Assignment 2 final model (mean of 5 seeds) | 0.629 | [`submissions/assignment2_holdout_score.png`](submissions/assignment2_holdout_score.png) |
 
-![Held-out evaluation scores](submissions/assignment1_holdout_score.png)
+Assignment 1:
 
-For comparison, a bronze-medal solution on the final private leaderboard (rank 366 of 3,677 teams) scored 1.70 ([source](https://github.com/datahubber/hull-tactical-market-timing)); our baselines are clearly below that level. The top public-leaderboard scores (≈17.5) are far above any realistic Sharpe ratio and are not a meaningful benchmark.
+![Assignment 1 held-out scores](submissions/assignment1_holdout_score.png)
+
+Assignment 2:
+
+![Assignment 2 held-out scores](submissions/assignment2_holdout_score.png)
+
+For comparison, a bronze-medal solution on the final private leaderboard (rank 366 of 3,677 teams) scored 1.70 ([source](https://github.com/datahubber/hull-tactical-market-timing)); our baselines and our final model (≈ 0.6) are clearly below that level. The top public-leaderboard scores (≈17.5) are far above any realistic Sharpe ratio and are not a meaningful benchmark.
