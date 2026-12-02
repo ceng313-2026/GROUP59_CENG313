@@ -242,3 +242,16 @@ def plot_strategies(allocations: dict, val: pd.DataFrame, show_allocation=("Ridg
     axes[1].legend()
     plt.tight_layout()
     plt.show()
+
+
+def plot_volatility_forecast(date_ids: pd.Series, realised: pd.Series, forecast: pd.Series,
+                             forecast_name: str = "forecast"):
+    """Volatility forecast against the volatility realised over the following days."""
+    fig, ax = plt.subplots(figsize=(14, 4))
+    ax.plot(date_ids, realised, lw=0.8, label="realised")
+    ax.plot(date_ids, forecast, lw=0.8, label=forecast_name)
+    ax.set_xlabel("date_id")
+    ax.set_ylabel("volatility")
+    ax.set_title("Volatility forecast vs. realised volatility")
+    ax.legend()
+    plt.show()
