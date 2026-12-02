@@ -176,6 +176,25 @@ class VolatilityScaledModel(BaseAllocationModel):
         scale = (self.reference_vol_ / vol) ** self.power
         return clip_allocation(base_alloc * self.multiplier * scale)
 
+class FeatureSubsetModel(BaseAllocationModel):
+    """Lets a model use only some of the columns it receives.
+
+    Useful when a wrapper (e.g. `VolatilityScaledModel`) needs a column, such as the
+    volatility forecast, that the wrapped model should not use as a feature.
+    """
+
+    def __init__(self, model: BaseAllocationModel, features: list[str]):
+        self.model = model
+        self.features = list(features)
+        self.name = model.name
+
+    def fit(self, X: pd.DataFrame, y: pd.Series) -> "FeatureSubsetModel":
+        self.model.fit(X[self.features], y)
+        return self
+
+    def predict_allocation(self, X: pd.DataFrame) -> np.ndarray:
+        return self.model.predict_allocation(X[self.features])
+
 
 def grid_search(make_model, param_grid: list[dict], df: pd.DataFrame, features: list[str],
                 splits, target: str = "market_forward_excess_returns") -> pd.DataFrame:
