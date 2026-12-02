@@ -134,3 +134,56 @@ def walk_forward_evaluate(
         scores.append(adjusted_sharpe(alloc, val["forward_returns"], val["risk_free_rate"]))
 
     return {"name": name, "scores": scores, "allocations": oof}
+
+
+class VolatilityScaledModel(BaseAllocationModel):
+    """Scales an allocation by a volatility forecast (volatility targeting).
+
+    allocation = clip(base_allocation * multiplier * reference_vol / forecast_vol, 0, 2)
+
+    - `base`: a model whose allocation is scaled, or None for a constant base of 1
+      (pure volatility targeting).
+    - `vol_col`: column of X holding the volatility forecast for the next day.
+    - `reference_vol`: median of the forecast on the training rows, so that a
+      typical day keeps the base allocation.
+    - `multiplier`: tunes the average exposure (higher = more invested).
+    """
+
+    def __init__(self, vol_col: str, base: BaseAllocationModel | None = None,
+                 multiplier: float = 1.0, name: str | None = None):
+        self.vol_col = vol_col
+        self.base = base
+        self.multiplier = float(multiplier)
+        self.reference_vol_ = None
+        base_name = base.name if base is not None else "constant_1"
+        self.name = name or f"volscaled_{base_name}_m{self.multiplier:g}"
+
+    def fit(self, X: pd.DataFrame, y: pd.Series) -> "VolatilityScaledModel":
+        self.reference_vol_ = float(X[self.vol_col].median())
+        if self.base is not None:
+            self.base.fit(X, y)
+        return self
+
+    def predict_allocation(self, X: pd.DataFrame) -> np.ndarray:
+        base_alloc = (
+            np.ones(len(X)) if self.base is None else np.asarray(self.base.predict_allocation(X), dtype=float)
+        )
+        vol = X[self.vol_col].to_numpy(dtype=float)
+        vol = np.where(np.isfinite(vol) & (vol > 0), vol, self.reference_vol_)
+        return clip_allocation(base_alloc * self.multiplier * self.reference_vol_ / vol)
+
+
+def grid_search(make_model, param_grid: list[dict], df: pd.DataFrame, features: list[str],
+                splits, target: str = "market_forward_excess_returns") -> pd.DataFrame:
+    """Walk-forward evaluation of `make_model(**params)` for every parameter set.
+
+    Returns one row per parameter set with the mean, std and minimum fold score,
+    sorted by the mean score.
+    """
+    splits = list(splits)
+    rows = []
+    for params in param_grid:
+        res = walk_forward_evaluate(lambda: make_model(**params), df, features, splits, target)
+        scores = np.asarray(res["scores"])
+        rows.append({**params, "mean": scores.mean(), "std": scores.std(ddof=1), "min": scores.min()})
+    return pd.DataFrame(rows).sort_values("mean", ascending=False).reset_index(drop=True)
