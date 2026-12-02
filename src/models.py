@@ -139,7 +139,7 @@ def walk_forward_evaluate(
 class VolatilityScaledModel(BaseAllocationModel):
     """Scales an allocation by a volatility forecast (volatility targeting).
 
-    allocation = clip(base_allocation * multiplier * reference_vol / forecast_vol, 0, 2)
+    allocation = clip(base_allocation * multiplier * (reference_vol / forecast_vol) ** power, 0, 2)
 
     - `base`: a model whose allocation is scaled, or None for a constant base of 1
       (pure volatility targeting).
@@ -147,16 +147,19 @@ class VolatilityScaledModel(BaseAllocationModel):
     - `reference_vol`: median of the forecast on the training rows, so that a
       typical day keeps the base allocation.
     - `multiplier`: tunes the average exposure (higher = more invested).
+    - `power`: strength of the volatility adjustment. 0 = no adjustment (base allocation
+      only), 1 = full volatility targeting, values in between = partial adjustment.
     """
 
     def __init__(self, vol_col: str, base: BaseAllocationModel | None = None,
-                 multiplier: float = 1.0, name: str | None = None):
+                 multiplier: float = 1.0, power: float = 1.0, name: str | None = None):
         self.vol_col = vol_col
         self.base = base
         self.multiplier = float(multiplier)
+        self.power = float(power)
         self.reference_vol_ = None
         base_name = base.name if base is not None else "constant_1"
-        self.name = name or f"volscaled_{base_name}_m{self.multiplier:g}"
+        self.name = name or f"volscaled_{base_name}_m{self.multiplier:g}_p{self.power:g}"
 
     def fit(self, X: pd.DataFrame, y: pd.Series) -> "VolatilityScaledModel":
         self.reference_vol_ = float(X[self.vol_col].median())
@@ -170,7 +173,8 @@ class VolatilityScaledModel(BaseAllocationModel):
         )
         vol = X[self.vol_col].to_numpy(dtype=float)
         vol = np.where(np.isfinite(vol) & (vol > 0), vol, self.reference_vol_)
-        return clip_allocation(base_alloc * self.multiplier * self.reference_vol_ / vol)
+        scale = (self.reference_vol_ / vol) ** self.power
+        return clip_allocation(base_alloc * self.multiplier * scale)
 
 
 def grid_search(make_model, param_grid: list[dict], df: pd.DataFrame, features: list[str],
