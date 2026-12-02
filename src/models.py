@@ -210,3 +210,16 @@ def grid_search(make_model, param_grid: list[dict], df: pd.DataFrame, features: 
         scores = np.asarray(res["scores"])
         rows.append({**params, "mean": scores.mean(), "std": scores.std(ddof=1), "min": scores.min()})
     return pd.DataFrame(rows).sort_values("mean", ascending=False).reset_index(drop=True)
+
+
+def holdout_evaluate(model_factory, train_df: pd.DataFrame, test_df: pd.DataFrame, features: list[str],
+                     target: str = "market_forward_excess_returns"):
+    """Train once on `train_df`, score once on `test_df` with the competition metric.
+
+    Returns the allocations on the test rows and a dict with the score and its details.
+    """
+    model = model_factory()
+    model.fit(train_df[features], train_df[target])
+    alloc = model.predict_allocation(test_df[features])
+    score, details = adjusted_sharpe(alloc, test_df["forward_returns"], test_df["risk_free_rate"], return_details=True)
+    return alloc, {"score": score, **details}
